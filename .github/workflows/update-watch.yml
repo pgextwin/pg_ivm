@@ -1,7 +1,7 @@
 name: Upstream candidate after verified central daily fleet scan
 
-# The :30 schedule also starts merged-candidate requalification.
-# Enable PGEXTWIN_FLEET_CANDIDATE_CUTOVER after the central writer and audits are ready.
+# Every UTC/JST hour at :30 after central hourly :00 GET-only scan.
+# Candidate only. No manual UPDATE, PUBLISH, Release, or broad write token here.
 on:
   schedule:
     - cron: "30 * * * *"
@@ -22,25 +22,22 @@ concurrency:
 
 jobs:
   authorize:
-    name: Check latest fleet scan for requalification and candidate fallback
+    name: Read-only latest 17-fleet success and exact protected main preflight
     if: github.event_name == 'schedule'
     permissions:
       contents: read
-    uses: pgextwin/build/.github/workflows/operator-update-auto.yml@3e5300afa99b99ea8c11be2a6ef75c994d708c28
+    uses: pgextwin/build/.github/workflows/operator-update-auto.yml@cb49d4a1628cb1ed4ba95d5204db7d15fcc6f485
     with:
-      detector_sha: 3e5300afa99b99ea8c11be2a6ef75c994d708c28
+      detector_sha: cb49d4a1628cb1ed4ba95d5204db7d15fcc6f485
 
   watch_candidate:
     name: Explicit upstream check and Issue reconciliation
     needs: authorize
-    if: >-
-      ${{ github.event_name == 'schedule' &&
-          vars.PGEXTWIN_FLEET_CANDIDATE_CUTOVER != 'enabled' &&
-          needs.authorize.outputs.mode == 'candidate' }}
+    if: ${{ needs.authorize.outputs.mode == 'candidate' }}
     permissions:
       contents: read
       issues: write
-    uses: pgextwin/build/.github/workflows/check-extension-updates.yml@3e5300afa99b99ea8c11be2a6ef75c994d708c28
+    uses: pgextwin/build/.github/workflows/check-extension-updates.yml@cb49d4a1628cb1ed4ba95d5204db7d15fcc6f485
     with:
       extension_config_path: config/extension.json
       update_watch_path: config/update-watch.json
@@ -49,16 +46,12 @@ jobs:
   candidate:
     name: Prepare requested SHA-pinned Windows candidate (never Release)
     needs: [authorize, watch_candidate]
-    if: >-
-      ${{ github.event_name == 'schedule' &&
-          vars.PGEXTWIN_FLEET_CANDIDATE_CUTOVER != 'enabled' &&
-          needs.authorize.outputs.mode == 'candidate' &&
-          needs.watch_candidate.result == 'success' }}
+    if: ${{ needs.authorize.outputs.mode == 'candidate' && needs.watch_candidate.result == 'success' }}
     permissions:
       contents: write
       pull-requests: write
       actions: write
-    uses: pgextwin/build/.github/workflows/candidate-update.yml@3e5300afa99b99ea8c11be2a6ef75c994d708c28
+    uses: pgextwin/build/.github/workflows/candidate-update.yml@cb49d4a1628cb1ed4ba95d5204db7d15fcc6f485
     with:
       extension_config_path: config/extension.json
       update_watch_path: config/update-watch.json
@@ -84,7 +77,7 @@ jobs:
       ci_run_id: ${{ github.event.workflow_run.id }}
 
   candidate_main_merge_observation:
-    name: Audit real single manifest-only protected candidate main push
+    name: Authenticate main merge and scheduled decision (NONPUBLISHING)
     if: >-
       ${{ github.event_name == 'push' &&
           github.ref == 'refs/heads/main' &&
@@ -107,10 +100,12 @@ jobs:
           needs.candidate_main_merge_observation.outputs.verified_signed_build_intent == 'true' }}
     permissions:
       contents: read
+      issues: read
+      actions: read
       id-token: write
       attestations: write
       artifact-metadata: write
-    uses: pgextwin/build/.github/workflows/build-extension-attested.yml@b81cd7df4956d2703a7c4146e759adb01c7e04e1
+    uses: pgextwin/build/.github/workflows/build-extension-attested.yml@49113f95db2252b929af8205c573abb0850fa347
     with:
       extension_config_path: config/extension.json
       test_contract_path: config/test-contract.json
@@ -127,7 +122,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
-    uses: pgextwin/build/.github/workflows/verify-signed-candidate-readonly.yml@9f4a1aab650b0a35f30729ff3e97013b1bb66490
+    uses: pgextwin/build/.github/workflows/verify-signed-candidate-readonly.yml@64e2251bb44104a423edcccbfb7ae86907863422
 
   merged_candidate_scheduled_oidc:
     name: Requalify existing merged candidate with genuine OIDC signature (NO RELEASE)
@@ -139,10 +134,11 @@ jobs:
           needs.authorize.outputs.mode == 'none' }}
     permissions:
       contents: read
+      issues: read
       actions: read
       checks: read
       pull-requests: read
       id-token: write
       attestations: write
       artifact-metadata: write
-    uses: pgextwin/build/.github/workflows/requalify-merged-candidate-signed.yml@9f4a1aab650b0a35f30729ff3e97013b1bb66490
+    uses: pgextwin/build/.github/workflows/requalify-merged-candidate-signed.yml@64e2251bb44104a423edcccbfb7ae86907863422
